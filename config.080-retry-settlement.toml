@@ -1,0 +1,83 @@
+mode = "shadow"
+data_dir = "/var/lib/hold-arb"
+ipc_dir = "/dev/shm/hold-arb"
+predict_credentials = "/etc/hold-arb/predict.local.json"
+poly_credentials = "/etc/hold-arb/poly.local.json"
+
+[collector]
+archive_enabled = false
+ring_capacity = 65536
+archive_queue = 131072
+rounds_per_archive = 60
+prewarm_seconds = 30
+min_free_bytes = 2147483648
+
+[strategy]
+version = 6
+predict_tp_min_bid = "0.20"
+fill_based_tp = true
+settlement_only = true
+retry_missing_entry = true
+strict_entry_threshold = true
+single_shot_exit = true
+shares = "5"
+predict_min_price = "0.20"
+max_quote_age_ms = 1000
+balance_age_seconds = 60
+entry_cutoff_ms = 1000
+max_inflight = 20
+shadow_cash = ["100", "100"]
+exit_retry_ms = 1000
+max_exit_attempts = 3
+
+[[strategy.tiers]]
+enabled = false
+entry_sum = "0.95"
+exit_policy = "settlement"
+[[strategy.tiers]]
+enabled = false
+entry_sum = "0.90"
+exit_policy = "settlement"
+[[strategy.tiers]]
+enabled = false
+entry_sum = "0.85"
+exit_policy = "settlement"
+[[strategy.tiers]]
+enabled = true
+entry_sum = "0.80"
+exit_policy = "settlement"
+[[strategy.tiers]]
+enabled = false
+entry_sum = "0.75"
+exit_policy = "settlement"
+[[strategy.tiers]]
+enabled = false
+entry_sum = "0.70"
+exit_policy = "settlement"
+[[strategy.tiers]]
+enabled = false
+entry_sum = "0.65"
+exit_policy = "settlement"
+[[strategy.tiers]]
+enabled = false
+entry_sum = "0.60"
+exit_policy = "settlement"
+[[strategy.tiers]]
+enabled = false
+entry_sum = "0.55"
+exit_policy = "settlement"
+[[strategy.tiers]]
+enabled = false
+entry_sum = "0.50"
+exit_policy = "settlement"
+[notifications]
+channel = "app"
+enabled = false
+token_env = "PUSHPLUS_TOKEN"
+alert_repeat_seconds = 900
+max_attempts = 5
+timeout_seconds = 5
+
+[accounts]
+predict_address = ""
+poly_address = ""

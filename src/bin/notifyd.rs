@@ -49,6 +49,7 @@ async fn main() -> Result<()> {
         .and_then(|v| serde_json::from_str::<Alerts>(&v).ok())
         .unwrap_or_default();
     alerts.reset_recovery_clock();
+    let mut runtime_watch = notify::RuntimeWatch::default();
     let start = utc_ns() / UNIT;
     if out.get("coverage_start")?.is_none() {
         out.set("coverage_start", &start.to_string())?;
@@ -95,7 +96,8 @@ async fn main() -> Result<()> {
                 .ok()
                 .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
             let id = format!("runtime:{name}");
-            if let Some(reason) = notify::runtime_fault(h.as_ref(), now, now.saturating_sub(start))
+            if let Some(reason) =
+                runtime_watch.observe(name, h.as_ref(), now, now.saturating_sub(start))
             {
                 if alerts.observe(&id, 3, now, c.notifications.alert_repeat_seconds) {
                     out.enqueue(&Notice {
@@ -132,7 +134,7 @@ async fn main() -> Result<()> {
         telemetry::heartbeat(
             &dir,
             "notifyd",
-            serde_json::json!({"policy":"runtime_faults_and_two_hour_reports","feed_alerts":false,"recovery_notifications":false,"report_interval_seconds":7200,"enabled":c.notifications.enabled,"channel":c.notifications.channel,"outbox_records":out.count()?,"outbox_status":out.status_counts()?,"accepted_is_not_delivered":true}),
+            serde_json::json!({"policy":"runtime_faults_and_two_hour_reports","watchdog_version":2,"runtime_observations":runtime_watch.snapshot(),"feed_alerts":false,"recovery_notifications":false,"report_interval_seconds":7200,"enabled":c.notifications.enabled,"channel":c.notifications.channel,"outbox_records":out.count()?,"outbox_status":out.status_counts()?,"accepted_is_not_delivered":true}),
         )?;
         if once {
             break;

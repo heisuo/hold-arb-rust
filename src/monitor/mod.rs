@@ -1,3 +1,4 @@
+pub mod btc;
 pub mod quotes;
 pub mod wal;
 use crate::{balances::Balance, exact::Atoms, reconcile::PairAccounting, types::*};
@@ -19,6 +20,7 @@ fn pnl(n: i128) -> f64 {
 }
 #[derive(Clone, Serialize)]
 pub struct LegView {
+    pub btc: btc::View,
     pub venue: &'static str,
     pub outcome: &'static str,
     pub trigger_price: Option<f64>,
@@ -39,6 +41,8 @@ pub struct LegView {
 }
 #[derive(Clone, Serialize)]
 pub struct PairView {
+    pub emergency_exit: bool,
+    pub expired: bool,
     pub id: String,
     pub window: u64,
     pub direction: Direction,
@@ -72,6 +76,9 @@ pub fn pair_view(
     let verified = completed && account.is_some_and(|a| a.fees_verified) && integrity_ok;
     let pending = !completed && index.pending(key);
     let expired = now / UNIT >= key.window + 300;
+    let waiting_entry = intent.is_some_and(|i| i.retry_missing_entry)
+        && (flow.net[0] == 0) != (flow.net[1] == 0)
+        && flow.sold == [0; 2];
     let exit_class = account.map(|a| a.exit_class.clone()).unwrap_or_default();
     let mut raw_pnl = [None; 2];
     let legs = std::array::from_fn(|vi| {
@@ -130,6 +137,7 @@ pub fn pair_view(
         };
         raw_pnl[vi] = mark.map(|v| sales as i128 + v as i128 - cost as i128);
         LegView {
+            btc: btc::View::default(),
             venue: if vi == 0 { "Predict" } else { "Polymarket" },
             outcome: if key.direction.outcomes()[vi] == 0 {
                 "YES · 涨"
@@ -163,6 +171,8 @@ pub fn pair_view(
         }
     });
     PairView {
+        emergency_exit: flow.emergency_sold,
+        expired,
         id: key.to_string(),
         window: key.window,
         direction: key.direction,
@@ -185,6 +195,8 @@ pub fn pair_view(
             "成交核对中"
         } else if expired {
             "等待交割"
+        } else if waiting_entry {
+            "单边持仓 · 等待补买"
         } else {
             "持仓中"
         },
@@ -192,9 +204,14 @@ pub fn pair_view(
         pnl: raw_pnl[0].zip(raw_pnl[1]).map(|(a, b)| pnl(a + b)),
         cost: legs.iter().map(|l| l.cost).sum(),
         legs,
-        tp: intent.and_then(|i| match i.policy {
-            ExitPolicy::TakeProfit { bid_sum } => Some(bid_sum.0 as f64 / UNIT as f64),
-            _ => None,
+        tp: intent.and_then(|i| {
+            if waiting_entry {
+                return None;
+            }
+            match crate::fill_pricing::take_profit_policy(i, flow.principal, flow.gross).ok()? {
+                ExitPolicy::TakeProfit { bid_sum } => Some(bid_sum.0 as f64 / UNIT as f64),
+                _ => None,
+            }
         }),
         integrity_ok,
     }
@@ -206,7 +223,6 @@ pub struct Projection {
     tail: wal::Tail,
     quotes: quotes::Quotes,
     accounts: HashMap<PathBuf, (SystemTime, PairAccounting)>,
-    dir_stamp: Option<SystemTime>,
     pub sequence: u64,
     history_bytes: Vec<u8>,
     history_version: u64,
@@ -223,7 +239,6 @@ impl Projection {
             tail: wal::Tail::default(),
             quotes: quotes::Quotes::default(),
             accounts: HashMap::new(),
-            dir_stamp: None,
             sequence: 0,
             history_bytes: Vec::new(),
             history_version: 0,
@@ -231,10 +246,7 @@ impl Projection {
     }
     fn accounts(&mut self) -> Result<()> {
         let dir = self.root.join("live/pairs");
-        let stamp = std::fs::metadata(&dir)?.modified()?;
-        if self.dir_stamp == Some(stamp) {
-            return Ok(());
-        }
+        // File contents can change without changing the directory mtime.
         let mut present = HashSet::new();
         for entry in std::fs::read_dir(&dir)? {
             let entry = entry?;
@@ -257,7 +269,6 @@ impl Projection {
             }
         }
         self.accounts.retain(|p, _| present.contains(p));
-        self.dir_stamp = Some(stamp);
         Ok(())
     }
     pub fn snapshot(&mut self) -> Snapshot {
@@ -296,6 +307,10 @@ impl Projection {
         // Using the tick-start timestamp would incorrectly reject that book as future-dated.
         let now = utc_ns();
         let mono = mono_ns();
+        let service = read_json(&self.root.join("live/arbd.health.json"));
+        let settlement_only = service
+            .as_ref()
+            .is_some_and(|h| h["detail"]["settlement_only"].as_bool() == Some(true));
         let account_map: HashMap<_, _> = self.accounts.values().map(|(_, a)| (a.key, a)).collect();
         let keys: HashSet<_> = account_map
             .keys()
@@ -315,6 +330,38 @@ impl Projection {
                 )
             })
             .collect();
+        let btc_windows: btc::Windows = read_json(&self.root.join("monitor/btc-windows.json"))
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let btc_live: [Option<btc::Point>; 2] = read_json(&self.root.join("monitor/btc-live.json"))
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        for row in &mut rows {
+            let prices = btc_windows.get(&row.window).cloned().unwrap_or_default();
+            for vi in 0..2 {
+                row.legs[vi].btc = btc::view(
+                    &prices[vi],
+                    btc_live[vi]
+                        .as_ref()
+                        .filter(|_| !row.expired && !row.completed),
+                    vi,
+                    row.window,
+                    now / 1_000_000,
+                );
+            }
+            // End of trading is not proof of finalized accounting.
+            if row.expired && !row.completed {
+                row.pnl = None;
+                for leg in &mut row.legs {
+                    leg.pnl = None;
+                }
+            }
+        }
+        if settlement_only {
+            for row in rows.iter_mut().filter(|r| !r.completed) {
+                row.tp = None;
+            }
+        }
         if !wal_ok || !accounts_ok || !self.tail.caught_up {
             for row in rows.iter_mut().filter(|r| !r.completed) {
                 row.pnl = None;
@@ -325,9 +372,13 @@ impl Projection {
             }
         }
         rows.sort_by_key(|r| std::cmp::Reverse((r.window, r.entered_ms, r.tier)));
-        let active: Vec<_> = rows.iter().filter(|r| !r.completed).collect();
-        let history: Vec<_> = rows.iter().filter(|r| r.completed).collect();
-        let closed: Vec<_> = history.iter().filter(|r| r.cost > 0.0).collect();
+        let active: Vec<_> = rows.iter().filter(|r| !r.completed && !r.expired).collect();
+        let history: Vec<_> = rows.iter().filter(|r| r.completed || r.expired).collect();
+        let closed: Vec<_> = history
+            .iter()
+            .filter(|r| r.completed && r.cost > 0.0)
+            .collect();
+        let pending_history = history.iter().filter(|r| !r.completed).count();
         let realized: f64 = closed.iter().filter_map(|r| r.pnl).sum();
         let open_known: Vec<_> = active.iter().filter_map(|r| r.pnl).collect();
         let history_bytes = serde_json::to_vec(&history).unwrap_or_default();
@@ -338,10 +389,9 @@ impl Projection {
         let pages = history.len().div_ceil(50).max(1);
         let history_pages=(0..pages).map(|p|json!({"page":p+1,"pages":pages,"total":history.len(),"version":self.history_version,"pairs":history.iter().skip(p*50).take(50).collect::<Vec<_>>()})).collect();
         let balances=read_json(&self.root.join("live/balances.json")).and_then(|v|serde_json::from_value::<Vec<Balance>>(v).ok()).unwrap_or_default().into_iter().map(|b|json!({"venue":b.venue,"currency":b.currency,"cash":b.cash.map(|c|c.0 as f64 / UNIT as f64),"age_seconds":now.saturating_sub(b.observed_ns)/UNIT,"available":b.error.is_none() && b.cash.is_some()})).collect::<Vec<_>>();
-        let service = read_json(&self.root.join("live/arbd.health.json"));
-        let service=service.map(|h|json!({"age_seconds":now.saturating_sub(h["utc_ns"].as_u64().unwrap_or(0))/UNIT,"mode":h["detail"]["mode"].as_str().unwrap_or("未知"),"paused":h["detail"]["paused"].as_bool(),"unresolved_orders":h["detail"]["unresolved_orders"].as_u64(),"frames":h["detail"]["frames"].as_u64()}));
+        let service=service.map(|h|json!({"age_seconds":now.saturating_sub(h["utc_ns"].as_u64().unwrap_or(0))/UNIT,"mode":h["detail"]["mode"].as_str().unwrap_or("未知"),"paused":h["detail"]["paused"].as_bool(),"unresolved_orders":h["detail"]["unresolved_orders"].as_u64(),"frames":h["detail"]["frames"].as_u64(),"settlement_only":settlement_only,"expected_entry_wait":h["detail"]["expected_entry_wait"].as_bool(),"waiting_entry_pairs":h["detail"]["waiting_entry_pairs"].as_u64()}));
         Snapshot {
-            state: json!({"generated_ms":now/1_000_000,"sequence":self.sequence,"history_version":self.history_version,"history_pages":pages,"warnings":warnings,"service":service,"balances":balances,"summary":{"closed_pairs":closed.len(),"wins":closed.iter().filter(|r|r.pnl.is_some_and(|p|p>0.0)).count(),"losses":closed.iter().filter(|r|r.pnl.is_some_and(|p|p<0.0)).count(),"realized_pnl":realized,"unverified_closed":closed.iter().filter(|r|r.pnl.is_none()).count(),"active_pairs":active.len(),"mark_pnl":if open_known.len()==active.len(){Some(open_known.iter().sum::<f64>())}else{None},"no_fill":history.iter().filter(|r|r.cost==0.0).count()},"active":active}),
+            state: json!({"generated_ms":now/1_000_000,"sequence":self.sequence,"history_version":self.history_version,"history_pages":pages,"warnings":warnings,"service":service,"balances":balances,"summary":{"closed_pairs":closed.len(),"wins":closed.iter().filter(|r|r.pnl.is_some_and(|p|p>0.0)).count(),"losses":closed.iter().filter(|r|r.pnl.is_some_and(|p|p<0.0)).count(),"realized_pnl":realized,"unverified_closed":closed.iter().filter(|r|r.pnl.is_none()).count(),"pending_history":pending_history,"active_pairs":active.len(),"mark_pnl":if open_known.len()==active.len(){Some(open_known.iter().sum::<f64>())}else{None},"no_fill":history.iter().filter(|r|r.completed && r.cost==0.0).count()},"active":active}),
             history: history_pages,
         }
     }
@@ -353,6 +403,45 @@ fn read_json(path: &Path) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expired_pair_moves_to_history_before_accounting_finishes_and_refreshes_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("live/pairs")).unwrap();
+        std::fs::write(root.join("live/intent.wal"), []).unwrap();
+        let path = root.join("live/pairs/300-0-0.json");
+        let mut a = account();
+        a.completed_ns = None;
+        std::fs::write(&path, serde_json::to_vec(&a).unwrap()).unwrap();
+        let mut projection = Projection::new(root.to_owned(), root.join("rings"));
+        let first = projection.snapshot();
+        assert_eq!(first.state["active"].as_array().unwrap().len(), 0);
+        assert_eq!(first.state["summary"]["pending_history"], 1);
+        assert_eq!(first.state["summary"]["closed_pairs"], 0);
+        assert_eq!(first.state["summary"]["realized_pnl"], 0.0);
+        assert_eq!(first.history[0]["pairs"][0]["completed"], false);
+        assert!(first.history[0]["pairs"][0]["pnl"].is_null());
+        // In-place replacement leaves directory mtime untouched.
+        let dir_stamp = std::fs::metadata(root.join("live/pairs"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        a.completed_ns = Some(700 * UNIT);
+        std::fs::write(path, serde_json::to_vec(&a).unwrap()).unwrap();
+        assert_eq!(
+            dir_stamp,
+            std::fs::metadata(root.join("live/pairs"))
+                .unwrap()
+                .modified()
+                .unwrap()
+        );
+        let second = projection.snapshot();
+        assert_eq!(second.state["summary"]["pending_history"], 0);
+        assert_eq!(second.state["summary"]["closed_pairs"], 1);
+        assert_eq!(second.state["summary"]["realized_pnl"], 2.0);
+        assert!(second.state["history_version"].as_u64() > first.state["history_version"].as_u64());
+    }
     fn account() -> PairAccounting {
         PairAccounting {
             key: PairKey {

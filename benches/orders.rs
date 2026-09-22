@@ -131,6 +131,8 @@ fn main() {
                     policy: ExitPolicy::Settlement,
                     config_version: 1,
                     signal_ns: mono_ns(),
+                    fill_based_tp: false,
+                    retry_missing_entry: false,
                     signal_utc_ns: utc_ns(),
                 };
                 b.try_submit(i, markets.clone()).unwrap();

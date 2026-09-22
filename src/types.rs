@@ -279,10 +279,16 @@ impl fmt::Display for PairKey {
 #[serde(rename_all = "snake_case")]
 pub enum IntentKind {
     Entry,
+    EntryRetry,
     TakeProfit,
     Emergency,
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+impl IntentKind {
+    pub fn is_buy(self) -> bool {
+        matches!(self, Self::Entry | Self::EntryRetry)
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Leg {
     pub venue: Venue,
     pub outcome: usize,
@@ -300,6 +306,12 @@ pub struct Intent {
     pub attempt: u32,
     pub legs: [Option<Leg>; 2],
     pub policy: ExitPolicy,
+    /// Persist the entry pricing rule so recovery preserves historical behavior.
+    #[serde(default)]
+    pub fill_based_tp: bool,
+    /// Preserve the original entry's missing-side policy across restarts.
+    #[serde(default)]
+    pub retry_missing_entry: bool,
     pub config_version: u64,
     pub signal_ns: u64,
     pub signal_utc_ns: u64,

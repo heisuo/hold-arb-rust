@@ -94,6 +94,8 @@ fn intent(tier: u8, direction: Direction) -> Intent {
         },
         config_version: 1,
         signal_ns: mono_ns(),
+        fill_based_tp: false,
+        retry_missing_entry: false,
         signal_utc_ns: 1100 * UNIT,
     }
 }

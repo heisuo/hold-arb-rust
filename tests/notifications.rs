@@ -5,6 +5,21 @@ use hold_arb::{
 };
 
 #[test]
+fn expected_missing_entry_wait_is_quiet_but_faults_still_alert() {
+    use hold_arb::notify::{health_sentence, runtime_fault};
+    let mut h = serde_json::json!({"utc_ns":1000*UNIT,"detail":{
+        "paused":true,"expected_entry_wait":true,"waiting_entry_pairs":1,"unresolved_orders":0
+    }});
+    assert!(runtime_fault(Some(&h), 1000, 100).is_none());
+    assert!(health_sentence("交易策略", Some(&h), 1000).contains("等待补买，暂不新开仓"));
+    assert!(runtime_fault(Some(&h), 1020, 100).is_some()); // stale service heartbeat
+    h["detail"]["ipc_dropped"] = serde_json::json!(8_223_475);
+    assert!(runtime_fault(Some(&h), 1000, 100).is_none()); // baseline is not a fault
+    h["detail"]["expected_entry_wait"] = serde_json::json!(false);
+    assert!(health_sentence("交易策略", Some(&h), 1000).contains("暂不新开仓"));
+}
+
+#[test]
 fn report_is_chinese_summary_not_a_health_json_dump() {
     let d = tempfile::tempdir().unwrap();
     let now = utc_ns();
@@ -212,4 +227,93 @@ fn retry_backoff_and_permanent_failure() {
     assert!(o.next(101).unwrap().is_some());
     o.failure("1", 1, 101, true, 0).unwrap();
     assert!(o.next(99999).unwrap().is_none());
+}
+
+fn watch_health(now: u64, pid: u64, paused: bool, dropped: u64, backlog: u64) -> serde_json::Value {
+    serde_json::json!({"utc_ns":now*UNIT,"pid":pid,"detail":{"paused":paused,"ipc_dropped":dropped,"backlog":backlog,"unresolved_orders":0}})
+}
+#[test]
+fn watchdog_old_drops_new_drops_and_producer_restart() {
+    use hold_arb::notify::RuntimeWatch;
+    let mut w = RuntimeWatch::default();
+    let check = |w: &mut RuntimeWatch, t, pid, n| {
+        w.observe("poly", Some(&watch_health(t, pid, false, n, 0)), t, 100)
+    };
+    assert!(check(&mut w, 100, 1, 8223475).is_none());
+    assert!(check(&mut w, 1000, 1, 8223475).is_none());
+    assert!(check(&mut w, 1001, 1, 8223476).unwrap().contains("新增"));
+    assert!(check(&mut w, 1031, 1, 8223476).is_none());
+    assert!(check(&mut w, 1032, 2, 8223477).is_none()); // new process baseline
+    assert!(check(&mut w, 1033, 2, 0).is_none()); // counter reset
+    assert!(check(&mut w, 1034, 2, 1).is_some());
+}
+#[test]
+fn watchdog_transient_pause_persistent_pause_and_expected_wait() {
+    use hold_arb::notify::RuntimeWatch;
+    let mut w = RuntimeWatch::default();
+    for t in 100..160 {
+        assert!(
+            w.observe("arbd", Some(&watch_health(t, 1, true, 0, 0)), t, 100)
+                .is_none()
+        );
+    }
+    assert!(
+        w.observe("arbd", Some(&watch_health(160, 1, true, 0, 0)), 160, 100)
+            .unwrap()
+            .contains("连续60秒")
+    );
+    assert!(
+        w.observe("arbd", Some(&watch_health(161, 1, false, 0, 0)), 161, 100)
+            .is_none()
+    );
+    assert!(
+        w.observe("arbd", Some(&watch_health(162, 1, true, 0, 0)), 162, 100)
+            .is_none()
+    );
+    let mut h = watch_health(300, 1, true, 0, 0);
+    h["detail"]["expected_entry_wait"] = true.into();
+    assert!(w.observe("arbd", Some(&h), 300, 100).is_none());
+    // A stale heartbeat still faults even during expected waiting.
+    assert!(
+        w.observe("arbd", Some(&h), 320, 100)
+            .unwrap()
+            .contains("心跳")
+    );
+    assert!(
+        w.observe("arbd", Some(&watch_health(321, 1, true, 0, 0)), 321, 100)
+            .is_none()
+    );
+}
+#[test]
+fn watchdog_sustained_backlog_and_restart_does_not_inherit_pause() {
+    use hold_arb::notify::RuntimeWatch;
+    let mut w = RuntimeWatch::default();
+    for t in 100..130 {
+        assert!(
+            w.observe("poly", Some(&watch_health(t, 1, false, 0, 2048)), t, 100)
+                .is_none()
+        );
+    }
+    assert!(
+        w.observe(
+            "poly",
+            Some(&watch_health(130, 1, false, 0, 2048)),
+            130,
+            100
+        )
+        .unwrap()
+        .contains("积压")
+    );
+    assert!(
+        w.observe("poly", Some(&watch_health(131, 1, false, 0, 1)), 131, 100)
+            .is_none()
+    );
+    assert!(
+        w.observe("arbd", Some(&watch_health(100, 1, true, 0, 0)), 100, 100)
+            .is_none()
+    );
+    assert!(
+        w.observe("arbd", Some(&watch_health(160, 2, true, 0, 0)), 160, 100)
+            .is_none()
+    );
 }

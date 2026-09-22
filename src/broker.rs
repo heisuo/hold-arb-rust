@@ -301,7 +301,7 @@ impl Broker {
                         else=>break
                     };
                     let i=req.intent;
-                    if (fail.load(Ordering::Acquire)&&i.kind!=IntentKind::Emergency)||(i.kind==IntentKind::Entry && recovery_gate.load(Ordering::Acquire))||!consumed.insert(i.id()) {
+                    if (fail.load(Ordering::Acquire)&&i.kind!=IntentKind::Emergency)||(i.kind.is_buy() && recovery_gate.load(Ordering::Acquire))||!consumed.insert(i.id()) {
                         emit(&events,&fail,Event::Failure{intent:Some(i),code:"PAUSED_OR_DUPLICATE"});continue;
                     }
                     let s=signers.clone();let dp=dispatch.clone();let reg=regtx.clone();let ev=events.clone();let fail=fail.clone();let failure_journal=journal.clone();
@@ -360,7 +360,7 @@ impl Broker {
             "broker paused"
         );
         ensure!(
-            intent.kind != IntentKind::Entry || !self.recovery_pending(),
+            !intent.kind.is_buy() || !self.recovery_pending(),
             "unknown order recovery pending"
         );
         let tx = if intent.kind == IntentKind::Emergency {

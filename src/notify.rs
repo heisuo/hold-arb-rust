@@ -52,7 +52,15 @@ pub fn health_sentence(label: &str, h: Option<&serde_json::Value>, now: u64) -> 
     match h {
         None => format!("{label}：暂无状态数据"),
         Some(h) => {
-            let state = runtime_fault(Some(h), now, 21).unwrap_or("运行正常");
+            let state = runtime_fault(Some(h), now, 21).unwrap_or(
+                if h["detail"]["expected_entry_wait"] == true {
+                    "等待补买，暂不新开仓"
+                } else if h["detail"]["paused"] == true {
+                    "暂不新开仓（等待条件或核对，持续状态由告警监测）"
+                } else {
+                    "运行正常"
+                },
+            );
             let pending = h["detail"]["unresolved_orders"].as_u64();
             format!(
                 "{label}：{state}{}",
@@ -93,18 +101,103 @@ pub fn runtime_fault(h: Option<&serde_json::Value>, now: u64, uptime: u64) -> Op
             return Some("核对任务持续失败超过两分钟，余额或结算数据可能已过期");
         }
     }
-    if detail["paused"] == true {
-        return Some("策略已暂停，无法继续正常执行");
-    }
-    if detail["ipc_dropped"].as_u64().unwrap_or(0) > 0 {
-        return Some("共享内存行情发生丢弃，需要核查消费链路");
-    }
     if detail["archive_failed"].as_u64().unwrap_or(0) > 0
         || detail["archive_dropped"].as_u64().unwrap_or(0) > 0
     {
         return Some("归档写入失败或数据丢弃");
     }
     None
+}
+/// Local observations only: a cumulative counter is never a current fault.
+/// This runs in notifyd, not in the quote/order execution threads.
+#[derive(Default)]
+pub struct RuntimeWatch {
+    states: HashMap<String, RuntimeObservation>,
+}
+#[derive(Default, Serialize)]
+struct RuntimeObservation {
+    pid: u64,
+    sample_ns: u64,
+    dropped: Option<u64>,
+    drop_changed_at: Option<u64>,
+    pause_since: Option<u64>,
+    backlog_since: Option<u64>,
+}
+impl RuntimeWatch {
+    pub fn snapshot(&self) -> serde_json::Value {
+        serde_json::to_value(&self.states).unwrap_or_default()
+    }
+    pub fn observe(
+        &mut self,
+        name: &str,
+        h: Option<&serde_json::Value>,
+        now: u64,
+        uptime: u64,
+    ) -> Option<String> {
+        let sample_ns = h.and_then(|v| v["utc_ns"].as_u64()).unwrap_or(0);
+        let fresh = sample_ns > 0 && now.saturating_sub(sample_ns / UNIT) <= 15;
+        if !fresh {
+            // Unobserved time cannot establish a continuous pause/backlog.
+            self.states.remove(name);
+            return runtime_fault(h, now, uptime).map(str::to_owned);
+        }
+        let h = h?;
+        let d = &h["detail"];
+        let pid = h["pid"].as_u64().unwrap_or(0);
+        let state = self.states.entry(name.into()).or_default();
+        if state.pid != pid || sample_ns < state.sample_ns {
+            *state = RuntimeObservation {
+                pid,
+                ..Default::default()
+            };
+        }
+        state.sample_ns = sample_ns;
+        if let Some(total) = d["ipc_dropped"].as_u64() {
+            match state.dropped {
+                Some(previous) if total > previous => state.drop_changed_at = Some(now),
+                Some(previous) if total < previous => state.drop_changed_at = None,
+                _ => {}
+            }
+            state.dropped = Some(total);
+        }
+        if d["paused"] == true && d["expected_entry_wait"] != true {
+            state.pause_since.get_or_insert(now);
+        } else {
+            state.pause_since = None;
+        }
+        // A few frames in flight is normal; only sustained material backlog alerts.
+        if d["backlog"].as_u64().unwrap_or(0) >= 1024 {
+            state.backlog_since.get_or_insert(now);
+        } else {
+            state.backlog_since = None;
+        }
+        if let Some(reason) = runtime_fault(Some(h), now, uptime) {
+            return Some(reason.into());
+        }
+        if state
+            .drop_changed_at
+            .is_some_and(|t| now.saturating_sub(t) < 30)
+        {
+            return Some(
+                "最近30秒检测到新增共享内存行情丢弃，请检查消费链路；不是历史累计数报警".into(),
+            );
+        }
+        if let Some(since) = state.backlog_since.filter(|t| now.saturating_sub(*t) >= 30) {
+            return Some(format!(
+                "共享内存积压至少1024条已持续{}秒，行情消费可能跟不上",
+                now.saturating_sub(since)
+            ));
+        }
+        if let Some(since) = state.pause_since.filter(|t| now.saturating_sub(*t) >= 60) {
+            let pending = d["unresolved_orders"].as_u64().unwrap_or(0);
+            return Some(format!(
+                "策略已连续{}秒暂不新开仓；待核对订单{}笔。现有状态未提供具体暂停原因，需要核查交易条件、订单核对及风险状态",
+                now.saturating_sub(since),
+                pending
+            ));
+        }
+        None
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Summary {

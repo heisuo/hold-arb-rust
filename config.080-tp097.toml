@@ -13,7 +13,9 @@ prewarm_seconds = 30
 min_free_bytes = 2147483648
 
 [strategy]
-version = 3
+version = 4
+predict_tp_min_bid = "0.20"
+fill_based_tp = true
 strict_entry_threshold = true
 single_shot_exit = true
 shares = "5"

@@ -187,7 +187,7 @@ async fn run(
                     hash: &o.hash,
                     account: &account,
                     token: &m.tokens[o.leg.outcome],
-                    sell: o.intent.kind != IntentKind::Entry,
+                    sell: !o.intent.kind.is_buy(),
                     requested: o.original_quantity()?,
                     cash_budget: o.buy_budget()?,
                 };

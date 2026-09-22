@@ -27,6 +27,8 @@ fn pair() -> PreparedPair {
         policy: ExitPolicy::Settlement,
         config_version: 1,
         signal_ns: 1,
+        fill_based_tp: false,
+        retry_missing_entry: false,
         signal_utc_ns: 1,
     };
     PreparedPair {

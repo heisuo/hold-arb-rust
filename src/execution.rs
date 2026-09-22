@@ -86,7 +86,7 @@ pub struct Dispatch {
 }
 fn sender(l: &Lanes, k: IntentKind) -> &mpsc::Sender<SignedLeg> {
     match k {
-        IntentKind::Entry => &l.entry,
+        IntentKind::Entry | IntentKind::EntryRetry => &l.entry,
         IntentKind::TakeProfit => &l.exit,
         IntentKind::Emergency => &l.emergency,
     }
@@ -191,14 +191,33 @@ impl Dispatch {
             "dispatcher failed closed"
         );
         let mut permits = Vec::with_capacity(2);
-        anyhow::ensure!(
-            self.budget.lock().unwrap().reserve(
+        loop {
+            let reserved = self.budget.lock().unwrap().reserve(
                 pair.orders.each_ref().map(Option::is_some),
                 pair.intent.kind == IntentKind::Emergency,
-                mono_ns()
-            ),
-            "pair rate budget exhausted; neither leg queued"
-        );
+                mono_ns(),
+            );
+            if reserved {
+                break;
+            }
+            anyhow::ensure!(
+                pair.intent.kind == IntentKind::EntryRetry,
+                "pair rate budget exhausted; neither leg queued"
+            );
+            // Repeated missing-side attempts may reach the existing rate cap.
+            // Wait only in this async job, never block quote/sign/other submit
+            // lanes. An expired signal is durably rejected without a POST;
+            // the strategy can then evaluate a fresh quote for another attempt.
+            if pair
+                .orders
+                .iter()
+                .flatten()
+                .any(|o| crate::deadline::expired(o, mono_ns(), utc_ns()))
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         for vi in 0..2 {
             if pair.orders[vi].is_some() {
                 permits.push((
@@ -286,6 +305,8 @@ mod tests {
             policy: ExitPolicy::Settlement,
             config_version: 1,
             signal_ns: mono_ns(),
+            fill_based_tp: false,
+            retry_missing_entry: false,
             signal_utc_ns: utc_ns(),
         };
         PreparedPair {
@@ -303,6 +324,51 @@ mod tests {
                 })
             }),
         }
+    }
+    #[tokio::test]
+    async fn rate_limited_retry_expires_without_post_or_fatal_pause() {
+        let dir = tempfile::tempdir().unwrap();
+        let (j, _) = Journal::start(&dir.path().join("wal")).unwrap();
+        let (st, sr) = crossbeam_channel::bounded(8);
+        let (rt, rr) = crossbeam_channel::bounded(8);
+        let dp = Dispatch::start(
+            [
+                Arc::new(Mock { starts: st.clone() }),
+                Arc::new(Mock { starts: st }),
+            ],
+            j,
+            rt,
+            [RateLimit {
+                window_ns: UNIT,
+                capacity: 2,
+                emergency_reserve: 1,
+            }; 2],
+        )
+        .unwrap();
+        dp.submit(pair(1)).await.unwrap();
+        for _ in 0..2 {
+            rr.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        }
+        let mut retry = pair(2);
+        retry.intent.kind = IntentKind::EntryRetry;
+        retry.intent.attempt = 1;
+        retry.intent.legs[1] = None;
+        retry.orders[1] = None;
+        let o = retry.orders[0].as_mut().unwrap();
+        o.intent = retry.intent;
+        o.deadline_ns = mono_ns() + 30_000_000;
+        dp.submit(retry).await.unwrap();
+        let rejected = rr.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        assert_eq!(rejected.status, Status::Rejected);
+        assert_eq!(rejected.send_ns, 0);
+        assert_eq!(rejected.response["http_attempted"], false);
+        assert_eq!(sr.try_iter().count(), 2);
+        assert!(!dp.failed.load(Ordering::Acquire));
+        let rows = crate::journal::recover(&dir.path().join("wal"), false).unwrap();
+        assert_eq!(
+            rows.iter().filter(|r| r.kind == "durable_intent").count(),
+            2
+        );
     }
     #[tokio::test]
     async fn expired_pair_is_durable_but_neither_leg_reaches_transport() {

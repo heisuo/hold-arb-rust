@@ -155,6 +155,8 @@ fn main() -> anyhow::Result<()> {
         },
         config_version: 2,
         signal_ns: 1,
+        fill_based_tp: false,
+        retry_missing_entry: false,
         signal_utc_ns: 1100 * UNIT,
     };
     let old_order_signed = signer.sign(&market(Venue::Predict), stale).is_ok();

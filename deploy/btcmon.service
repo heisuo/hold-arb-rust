@@ -1,0 +1,36 @@
+[Unit]
+Description=Read-only BTC reference prices for web monitor
+After=network-online.target
+
+[Service]
+User=holdarb-prices
+Group=holdarb
+ExecStart=/opt/hold-arb/btcmon /var/lib/hold-arb /etc/holdarb-monitor/predict-api.json
+Restart=on-failure
+RestartSec=5
+Nice=15
+CPUWeight=1
+CPUQuota=10%
+IOWeight=1
+IOSchedulingClass=idle
+MemoryMax=128M
+TasksMax=16
+LimitNOFILE=128
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+ReadOnlyPaths=/var/lib/hold-arb
+ReadWritePaths=/var/lib/hold-arb/monitor
+InaccessiblePaths=/etc/hold-arb
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

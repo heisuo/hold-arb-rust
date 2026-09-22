@@ -14,10 +14,12 @@ fn runtime_alerts_ignore_empty_stale_or_missing_books_but_keep_service_failures(
     assert_eq!(runtime_fault(Some(&h), 1000, 100), None);
     assert!(runtime_fault(Some(&h), 1016, 100).is_some());
     h["detail"]["paused"] = json!(true);
-    assert!(runtime_fault(Some(&h), 1000, 100).is_some());
+    // Pause duration and new drop deltas are evaluated by RuntimeWatch.
+    assert!(runtime_fault(Some(&h), 1000, 100).is_none());
     h["detail"]["paused"] = json!(false);
     h["detail"]["ipc_dropped"] = json!(1);
-    assert!(runtime_fault(Some(&h), 1000, 100).is_some());
+    // Pause duration and new drop deltas are evaluated by RuntimeWatch.
+    assert!(runtime_fault(Some(&h), 1000, 100).is_none());
     assert_eq!(runtime_fault(None, 1000, 10), None);
     assert!(runtime_fault(None, 1000, 21).is_some());
 }

@@ -85,6 +85,8 @@ fn check_vectors(data: &str, cash_buy: bool, remaining: u64) {
             policy: ExitPolicy::Settlement,
             config_version: 1,
             signal_ns: 0,
+            fill_based_tp: false,
+            retry_missing_entry: false,
             signal_utc_ns: 0,
         };
         let signed = prepare(&s, &m, i, 123456, 1700000000000, U256::from(7)).unwrap();

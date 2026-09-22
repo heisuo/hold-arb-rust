@@ -11,6 +11,7 @@ use std::{
 
 #[derive(Default, Clone)]
 pub struct Flows {
+    pub emergency_sold: bool,
     pub gross: [u128; 2],
     pub net: [u128; 2],
     pub principal: [u128; 2],
@@ -63,7 +64,7 @@ impl Index {
                         }
                         return Ok(());
                     }
-                    if kind == IntentKind::Entry {
+                    if kind.is_buy() {
                         flow.gross[vi] += x.gross.0;
                         flow.net[vi] += x.net().0;
                         flow.cost[vi] += x.cash_debit.0;
@@ -72,6 +73,9 @@ impl Index {
                         }
                         flow.principal[vi] += x.cash_debit.0.saturating_sub(x.fee_cash.0);
                     } else {
+                        if kind == IntentKind::Emergency && x.gross.0 > 0 {
+                            flow.emergency_sold = true;
+                        }
                         flow.sold[vi] += x.gross.0;
                         flow.proceeds[vi] += x.cash_credit.0;
                         if flow.sold[vi] > flow.net[vi] {

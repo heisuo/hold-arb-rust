@@ -58,6 +58,12 @@ fn main() -> Result<()> {
         serde_json::json!({"read_only":true,"orders_submitted":0,"persistent_state_modified":false,
         "records":records.len(),"unresolved_orders":ledger.unresolved_hashes().len(),
         "fatal_pause":engine.paused,"exposure_pause":engine.exposure_paused(),
+        "settlement_only":c.strategy.settlement_only,
+        "retry_missing_entry":c.strategy.retry_missing_entry,
+        "waiting_entry_pairs":engine.waiting_entry_count(),
+        "held":engine.held.iter().filter(|h|h.remaining != [0;2]).map(|h|serde_json::json!({
+            "key":h.key,"remaining":h.remaining.map(Fixed),"emergency":h.emergency,
+            "policy":h.policy,"exit_attempt":h.exit_attempt})).collect::<Vec<_>>(),
         "saved_resolutions_applied_in_memory":resolutions_applied,"accounts":accounts})
     );
     Ok(())

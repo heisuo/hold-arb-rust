@@ -289,6 +289,7 @@ impl LegState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PairAction {
     Wait,
+    WaitEntry(usize),
     Hold,
     Empty,
     Emergency([u64; 2]),

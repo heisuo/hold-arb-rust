@@ -110,7 +110,7 @@ impl SignedLeg {
     /// Cold-path interpretation of the durable request, including historical
     /// Poly FOK buys. Empty mock/legacy payloads retain quantity semantics.
     pub fn buy_budget(&self) -> Result<Option<u64>> {
-        if self.intent.kind != IntentKind::Entry || self.body.is_empty() {
+        if !self.intent.kind.is_buy() || self.body.is_empty() {
             return Ok(None);
         }
         let body: Value = serde_json::from_str(&self.body)?;
@@ -186,7 +186,7 @@ pub fn prepare(
         l.quantity > 0 && l.quantity % m.size_step.0 == 0 && l.price % m.tick.0 == 0,
         "quantity or tick violation"
     );
-    let sell = i.kind != IntentKind::Entry;
+    let sell = !i.kind.is_buy();
     ensure!(
         i.kind != IntentKind::Emergency || l.price == m.tick.0,
         "emergency sell must use minimum market tick"

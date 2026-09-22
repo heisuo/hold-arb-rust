@@ -142,9 +142,59 @@ impl Coordinator {
                 !self.resolved[&p.intent.key].iter().any(|r| *r),
                 "exit after resolution"
             );
-            for (vi, l) in p.intent.legs.iter().enumerate() {
-                if let Some(l) = l {
-                    ensure!(l.quantity <= remaining[vi], "exit exceeds owned shares");
+            if p.intent.kind == IntentKind::EntryRetry {
+                let original = self
+                    .groups
+                    .values()
+                    .find(|g| g.intent.key == p.intent.key && g.intent.kind == IntentKind::Entry)
+                    .ok_or_else(|| anyhow::anyhow!("retry without original entry"))?;
+                ensure!(
+                    original.intent.retry_missing_entry && p.intent.retry_missing_entry,
+                    "entry does not permit missing-side retry"
+                );
+                ensure!(
+                    self.groups
+                        .values()
+                        .filter(|g| g.intent.key == p.intent.key)
+                        .all(|g| g.intent.kind.is_buy() && g.intent.attempt < p.intent.attempt),
+                    "retry after sell or repeated attempt"
+                );
+                ensure!(
+                    p.intent.legs.iter().flatten().count() == 1,
+                    "retry must contain exactly one missing leg"
+                );
+                ensure!(
+                    p.intent.policy == original.intent.policy
+                        && p.intent.fill_based_tp == original.intent.fill_based_tp
+                        && p.intent.config_version == original.intent.config_version,
+                    "retry changed original entry policy"
+                );
+                for (vi, leg) in p.intent.legs.iter().enumerate() {
+                    if let Some(l) = leg {
+                        ensure!(
+                            remaining[vi] == 0 && remaining[1 - vi] > 0,
+                            "retry requires exactly one missing holding"
+                        );
+                        ensure!(
+                            *leg == original.intent.legs[vi] && l.entry_cash.is_some(),
+                            "retry changed original leg or cash budget"
+                        );
+                        // Even sub-nanoshare fills or an earlier buy/sale cycle must not
+                        // be mistaken for a leg that never filled.
+                        ensure!(
+                            self.groups
+                                .values()
+                                .filter(|g| g.intent.key == p.intent.key)
+                                .all(|g| g.legs[vi].as_ref().is_none_or(|l| l.raw_gross() == 0)),
+                            "retry leg already has confirmed fills"
+                        );
+                    }
+                }
+            } else {
+                for (vi, l) in p.intent.legs.iter().enumerate() {
+                    if let Some(l) = l {
+                        ensure!(l.quantity <= remaining[vi], "exit exceeds owned shares");
+                    }
                 }
             }
         }
@@ -251,7 +301,7 @@ impl Coordinator {
             if !terminal {
                 return Ok(updates);
             }
-            let i = g.intent;
+            let mut i = g.intent;
             let a = self
                 .accounts
                 .get_mut(&i.key)
@@ -260,17 +310,13 @@ impl Coordinator {
             let mut cash = [0; 2];
             for (vi, l) in g.legs.iter().enumerate() {
                 if let Some(l) = l {
-                    amounts[vi] = if i.kind == IntentKind::Entry {
-                        l.net()
-                    } else {
-                        l.gross()
-                    };
+                    amounts[vi] = if i.kind.is_buy() { l.net() } else { l.gross() };
                     for f in &l.fills {
                         if let Some(e) = a.exact.as_mut() {
                             let x = f.exact_amounts();
                             e.fee_cash[vi].0 += x.fee_cash.0;
                             e.fee_shares[vi].0 += x.fee_shares.0;
-                            if i.kind == IntentKind::Entry {
+                            if i.kind.is_buy() {
                                 e.cash_cost[vi].0 += x.cash_debit.0;
                                 e.owned[vi].0 += x.net().0;
                             } else {
@@ -284,7 +330,7 @@ impl Coordinator {
                         }
                         a.fee_cash[vi] += f.fee_cash;
                         a.fee_shares[vi] += f.fee_shares;
-                        cash[vi] += if i.kind == IntentKind::Entry {
+                        cash[vi] += if i.kind.is_buy() {
                             f.cash_debit
                         } else {
                             f.cash_credit
@@ -292,15 +338,44 @@ impl Coordinator {
                     }
                 }
             }
-            if i.kind == IntentKind::Entry {
-                let full = g
-                    .legs
-                    .iter()
-                    .all(|l| l.as_ref().is_some_and(LegState::successful_entry));
-                a.cash_cost = cash;
-                *self.owned.get_mut(&i.key).unwrap() = amounts;
-                if !full && amounts != [0; 2] {
-                    a.exit_class = "unwind".into();
+            if i.kind.is_buy() {
+                let owned = self.owned.get_mut(&i.key).unwrap();
+                for vi in 0..2 {
+                    a.cash_cost[vi] += cash[vi];
+                    owned[vi] += amounts[vi];
+                }
+                let full = if i.kind == IntentKind::EntryRetry {
+                    owned.iter().all(|q| *q > 0)
+                } else {
+                    g.legs
+                        .iter()
+                        .all(|l| l.as_ref().is_some_and(LegState::successful_entry))
+                };
+                if full && i.fill_based_tp {
+                    let principal = std::array::from_fn(|vi| {
+                        a.exact.as_ref().map_or(
+                            a.cash_cost[vi].saturating_sub(a.fee_cash[vi]) as u128
+                                * crate::exact::NANO,
+                            |e| e.cash_cost[vi].0.saturating_sub(e.fee_cash[vi].0),
+                        )
+                    });
+                    let gross = std::array::from_fn(|vi| {
+                        a.exact.as_ref().map_or(
+                            (owned[vi] + a.fee_shares[vi]) as u128 * crate::exact::NANO,
+                            |e| e.owned[vi].0 + e.fee_shares[vi].0,
+                        )
+                    });
+                    i.policy = crate::fill_pricing::take_profit_policy(&i, principal, gross)?;
+                }
+                if full && a.exit_class == "waiting_entry" {
+                    a.exit_class.clear();
+                } else if !full && *owned != [0; 2] {
+                    a.exit_class = if i.retry_missing_entry {
+                        "waiting_entry"
+                    } else {
+                        "unwind"
+                    }
+                    .into();
                 }
                 updates.push(Update::EntryTerminal {
                     intent: i,
@@ -308,7 +383,7 @@ impl Coordinator {
                     cash,
                     full,
                 });
-                if amounts == [0; 2] {
+                if *owned == [0; 2] {
                     a.completed_ns = Some(utc);
                     a.exit_class = "no_fill".into();
                     a.fees_verified = true;
@@ -383,7 +458,7 @@ impl Coordinator {
                     if *resolved == [true; 2] {
                         a.completed_ns.get_or_insert(utc);
                         a.fees_verified = true;
-                        if a.exit_class.is_empty() {
+                        if a.exit_class.is_empty() || a.exit_class == "waiting_entry" {
                             a.exit_class = "settlement".into();
                         }
                     }
@@ -424,6 +499,25 @@ impl Coordinator {
     }
     pub fn paired_action(&self, id: &str) -> Option<PairAction> {
         let g = self.groups.get(id)?;
+        if g.intent.kind.is_buy() && g.intent.retry_missing_entry {
+            if self
+                .groups
+                .values()
+                .any(|other| other.intent.key == g.intent.key && !other.applied)
+            {
+                return Some(PairAction::Wait);
+            }
+            if self.accounts[&g.intent.key].completed_ns.is_some() {
+                return Some(PairAction::Closed);
+            }
+            let owned = self.owned[&g.intent.key];
+            return Some(match owned {
+                [0, 0] => PairAction::Empty,
+                [0, _] => PairAction::WaitEntry(0),
+                [_, 0] => PairAction::WaitEntry(1),
+                _ => PairAction::Hold,
+            });
+        }
         let legs = [g.legs[0].clone()?, g.legs[1].clone()?];
         Some(reconcile::entry_action(&legs))
     }

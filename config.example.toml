@@ -14,6 +14,10 @@ min_free_bytes = 2147483648
 
 [strategy]
 version = 1
+# Normal TP admission only; emergency exits are exempt. Signed sell floor is unchanged.
+predict_tp_min_bid = "0.20"
+# Sum of confirmed entry VWAPs >= .87 sets TP to VWAP sum + .10.
+fill_based_tp = true
 shares = "5"
 predict_min_price = "0.20"
 max_quote_age_ms = 1000

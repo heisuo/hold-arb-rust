@@ -25,6 +25,17 @@ pub struct StrategyConfig {
     pub strict_entry_threshold: bool,
     #[serde(default)]
     pub single_shot_exit: bool,
+    #[serde(default)]
+    pub predict_tp_min_bid: Fixed,
+    #[serde(default)]
+    pub fill_based_tp: bool,
+    /// Temporarily suppress normal take-profit, including recovered holdings.
+    /// Emergency exits remain enabled.
+    #[serde(default)]
+    pub settlement_only: bool,
+    /// Keep a single filled entry leg and retry the missing leg at its original ask or better.
+    #[serde(default)]
+    pub retry_missing_entry: bool,
     pub shares: Fixed,
     pub predict_min_price: Fixed,
     pub max_quote_age_ms: u64,
@@ -114,6 +125,10 @@ impl Config {
         Ok(c)
     }
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.strategy.predict_tp_min_bid.0 < UNIT,
+            "invalid Predict TP bid floor"
+        );
         ensure!(
             ["app", "wechat"].contains(&self.notifications.channel.as_str()),
             "unsupported notification channel"

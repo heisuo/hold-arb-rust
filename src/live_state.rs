@@ -17,8 +17,12 @@ pub fn restore(engine: &mut Engine, records: &[Record], mode: &str) -> Result<Co
                 let p: PreparedPair = serde_json::from_value(r.body.clone())?;
                 let i = p.intent;
                 ledger.register(p, mode)?;
-                if i.kind == IntentKind::Entry {
-                    engine.restore_claim(i.key);
+                if i.kind.is_buy() {
+                    if i.kind == IntentKind::Entry {
+                        engine.restore_claim(i.key);
+                    } else {
+                        engine.restore_entry_retry(&i, true);
+                    }
                     engine.inflight += 1;
                     for (v, l) in i.legs.iter().enumerate() {
                         if let Some(l) = l {
@@ -36,6 +40,8 @@ pub fn restore(engine: &mut Engine, records: &[Record], mode: &str) -> Result<Co
                 let i: Intent = serde_json::from_value(r.body.clone())?;
                 if i.kind == IntentKind::Entry {
                     engine.restore_claim(i.key);
+                } else if i.kind == IntentKind::EntryRetry {
+                    engine.restore_entry_retry(&i, false);
                 } else if let Some(h) = engine.held.iter_mut().find(|h| h.key == i.key) {
                     h.exit_attempt = h.exit_attempt.max(i.attempt);
                 }

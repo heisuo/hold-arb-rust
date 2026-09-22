@@ -157,10 +157,12 @@ pub fn run(c: Config, duration: u64) -> Result<()> {
                 std::thread::sleep(Duration::from_millis(250));
             }
         })?;
-    let (ht, hr) = crossbeam_channel::bounded::<(u64, u64, bool, usize, [u64; 2])>(2);
+    let (ht, hr) = crossbeam_channel::bounded::<(u64, u64, bool, usize, [u64; 2], usize, bool)>(2);
     let hd = c.namespace();
-    std::thread::Builder::new().name("live-health-writer".into()).spawn(move||while let Ok((frames,signals,paused,pending,cash))=hr.recv(){
-        let _=crate::telemetry::heartbeat(&hd,"arbd",serde_json::json!({"mode":"LIVE","frames":frames,"signals":signals,"paused":paused,"unresolved_orders":pending,"cash":cash}));
+    let settlement_only = c.strategy.settlement_only;
+    let retry_missing_entry = c.strategy.retry_missing_entry;
+    std::thread::Builder::new().name("live-health-writer".into()).spawn(move||while let Ok((frames,signals,paused,pending,cash,waiting,expected_wait))=hr.recv(){
+        let _=crate::telemetry::heartbeat(&hd,"arbd",serde_json::json!({"mode":"LIVE","frames":frames,"signals":signals,"paused":paused,"unresolved_orders":pending,"cash":cash,"settlement_only":settlement_only,"retry_missing_entry":retry_missing_entry,"waiting_entry_pairs":waiting,"expected_entry_wait":expected_wait}));
     })?;
     let start = mono_ns();
     let mut health = 0;
@@ -248,6 +250,8 @@ pub fn run(c: Config, duration: u64) -> Result<()> {
                     || engine.admission_paused,
                 execution.broker.pending_orders(),
                 engine.cash,
+                engine.waiting_entry_count(),
+                engine.expected_entry_wait(),
             ));
             health = now;
             engine.retire_ended(utc);

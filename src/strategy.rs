@@ -26,6 +26,7 @@ pub struct Engine {
     pub config: StrategyConfig,
     pub windows: HashMap<u64, Window>,
     pub held: Vec<Held>,
+    pub(crate) entry_retries: HashMap<PairKey, crate::entry_retry::WaitingEntry>,
     pub cash: [u64; 2],
     pub reserved: [u64; 2],
     pub balance_ns: u64,
@@ -43,6 +44,7 @@ impl Engine {
             config,
             windows: HashMap::with_capacity(8),
             held: Vec::with_capacity(128),
+            entry_retries: HashMap::with_capacity(32),
             cash,
             reserved: [0; 2],
             balance_ns: 0,
@@ -57,8 +59,31 @@ impl Engine {
     pub fn exposure_paused(&self) -> bool {
         !self.exposure_blocks.is_empty()
     }
+    pub(crate) fn only_waiting_entry_exposure(&self) -> bool {
+        self.exposure_blocks
+            .iter()
+            .all(|key| self.entry_retries.contains_key(key))
+    }
+    fn update_exposure(&mut self, key: PairKey, remaining: [u64; 2]) {
+        // Use only the quantity step, never minimum cash or minimum order size:
+        // a failed sale of a tradable amount must still block new entries.
+        let blocking = remaining.iter().enumerate().any(|(vi, &q)| {
+            q > 0
+                && self.windows.get(&key.window).is_none_or(|w| {
+                    let step = w.markets[vi].size_step.0;
+                    step == 0 || q >= step
+                })
+        });
+        if blocking {
+            self.exposure_blocks.insert(key);
+        } else {
+            // Do not zero the holding or complete accounting. Dust still settles.
+            self.exposure_blocks.remove(&key);
+        }
+    }
     pub fn complete_exposure(&mut self, key: PairKey) {
         self.exposure_blocks.remove(&key);
+        self.entry_retries.remove(&key);
         if let Some(h) = self.held.iter_mut().find(|h| h.key == key) {
             h.remaining = [0; 2];
             h.leased = false;
@@ -118,8 +143,13 @@ impl Engine {
     /// Ended holdings remain in the durable accounting ledger, not the hot quote scan.
     pub fn retire_ended(&mut self, utc: u64) {
         let seconds = utc / UNIT;
-        self.held.retain(|h| h.key.window + 300 >= seconds);
-        self.windows.retain(|_, w| w.markets[0].end + 30 >= seconds);
+        self.held.retain(|h| {
+            h.key.window + 300 >= seconds || h.leased || self.exposure_blocks.contains(&h.key)
+        });
+        // Keep quantity steps until late terminal confirmations are processed.
+        self.windows.retain(|window, w| {
+            w.markets[0].end + 30 >= seconds || self.held.iter().any(|h| h.key.window == *window)
+        });
     }
     pub fn on_frame(&mut self, f: Frame, now: u64, utc: u64, out: &mut IntentBatch) {
         if f.schema != SCHEMA || f.venue > 1 {
@@ -138,6 +168,7 @@ impl Engine {
         if f.window * UNIT > utc || utc >= f.end * UNIT {
             return;
         }
+        self.retry_entries(Some(f.window), now, utc, out);
         self.exits(Some(f.window), now, utc, out);
         let w = self.windows.get_mut(&f.window).expect("checked above");
         let age = self.config.max_quote_age_ms * 1_000_000;
@@ -185,7 +216,11 @@ impl Engine {
                     self.skip_counts[4] += 1;
                     break;
                 }
-                let policy = t.policy(d).expect("validated tier");
+                let policy = if self.config.settlement_only {
+                    ExitPolicy::Settlement
+                } else {
+                    t.policy(d).expect("validated tier")
+                };
                 let mut legs = [None, None];
                 let mut valid = true;
                 for vi in 0..2 {
@@ -251,6 +286,8 @@ impl Engine {
                     attempt: 0,
                     legs,
                     policy,
+                    fill_based_tp: self.config.fill_based_tp,
+                    retry_missing_entry: self.config.retry_missing_entry,
                     config_version: self.config.version,
                     signal_ns: now,
                     signal_utc_ns: utc,
@@ -261,13 +298,15 @@ impl Engine {
     /// Call after verified terminal updates and on retry ticks, without waiting for a quote.
     /// TP uses fresh quotes; emergencies use confirmed ownership and market tick.
     pub fn poll_exits(&mut self, now: u64, utc: u64, out: &mut IntentBatch) {
+        self.retry_entries(None, now, utc, out);
         self.exits(None, now, utc, out);
     }
     fn exits(&mut self, window: Option<u64>, now: u64, utc: u64, out: &mut IntentBatch) {
         let age = self.config.max_quote_age_ms * 1_000_000;
         // Exit processing is independent of the stop-new-entry flag and cutoff.
         for h in &mut self.held {
-            if h.leased
+            if self.entry_retries.contains_key(&h.key)
+                || h.leased
                 || h.remaining == [0; 2]
                 || ((self.config.single_shot_exit || h.emergency) && h.exit_attempt > 0)
             {
@@ -288,7 +327,15 @@ impl Engine {
                 w.frames[1].books[outcomes[1]],
             ];
             let emergency = h.emergency;
-            if !emergency && !matches!(h.policy, ExitPolicy::TakeProfit { .. }) {
+            if !emergency
+                && (self.config.settlement_only
+                    || !matches!(h.policy, ExitPolicy::TakeProfit { .. }))
+            {
+                continue;
+            }
+            // Admission check only: after submission the signed floor remains
+            // the market tick, so execution may slip below this trigger bid.
+            if !emergency && h.remaining[0] > 0 && books[0].bid < self.config.predict_tp_min_bid.0 {
                 continue;
             }
             if now.saturating_sub(h.last_attempt_ns) < self.config.exit_retry_ms * 1_000_000
@@ -395,6 +442,8 @@ impl Engine {
                 attempt: h.exit_attempt,
                 legs,
                 policy: h.policy,
+                fill_based_tp: false, // Exit already carries its effective target.
+                retry_missing_entry: false,
                 config_version: h.config_version,
                 signal_ns: now,
                 signal_utc_ns: utc,
@@ -409,12 +458,39 @@ impl Engine {
             if let Some(l) = i.legs[vi] {
                 self.reserved[vi] = self.reserved[vi].saturating_sub(l.cash_reserved);
                 self.cash[vi] = self.cash[vi].saturating_sub(cash_spent[vi]);
-                if net[vi] == 0 {
+                if net[vi] == 0 && i.kind == IntentKind::Entry {
                     self.release_depth(i, vi, false);
                 }
             }
         }
+        if i.kind == IntentKind::EntryRetry {
+            if let Some(h) = self.held.iter_mut().find(|h| h.key == i.key) {
+                for (q, added) in h.remaining.iter_mut().zip(net) {
+                    *q += added;
+                }
+                h.leased = false;
+                h.policy = i.policy;
+                if full {
+                    h.emergency = false;
+                    self.entry_retries.remove(&i.key);
+                    self.exposure_blocks.remove(&i.key);
+                }
+            }
+            return;
+        }
         if net != [0; 2] {
+            let waiting = i.retry_missing_entry && (net[0] == 0) != (net[1] == 0);
+            if waiting {
+                self.entry_retries.insert(
+                    i.key,
+                    crate::entry_retry::WaitingEntry {
+                        entry: *i,
+                        missing: usize::from(net[1] == 0),
+                        attempt: 0,
+                        last_quote: None,
+                    },
+                );
+            }
             self.held.push(Held {
                 key: i.key,
                 policy: i.policy,
@@ -423,10 +499,10 @@ impl Engine {
                 leased: false,
                 exit_attempt: 0,
                 last_attempt_ns: 0,
-                emergency: !full,
+                emergency: !full && !waiting,
             });
             if !full {
-                self.exposure_blocks.insert(i.key);
+                self.update_exposure(i.key, net);
             }
         }
     }
@@ -451,8 +527,9 @@ impl Engine {
             h.leased = false;
             if h.remaining != [0; 2] {
                 h.emergency = !self.config.single_shot_exit;
-                self.exposure_blocks.insert(i.key);
             }
+            let remaining = h.remaining;
+            self.update_exposure(i.key, remaining);
         }
     }
 }
