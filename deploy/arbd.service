@@ -1,0 +1,24 @@
+[Unit]
+Description=Rust BTC5m shadow strategy (live release is gated)
+After=network-online.target marketd.service
+Wants=marketd.service
+
+[Service]
+Type=simple
+User=holdarb-trade
+Group=holdarb
+ExecStart=/opt/hold-arb/arbd /etc/hold-arb/config.toml
+Restart=on-failure
+RestartSec=5
+UMask=0007
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hold-arb /dev/shm/hold-arb
+InaccessiblePaths=-/etc/hold-arb/feed.env -/etc/hold-arb/pushplus.env
+CPUWeight=1000
+IOWeight=1000
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

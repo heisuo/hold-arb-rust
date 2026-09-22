@@ -1,0 +1,25 @@
+[Unit]
+Description=Rust PushPlus reports and process watchdog
+After=network-online.target
+
+[Service]
+Type=simple
+User=holdarb-notify
+Group=holdarb
+EnvironmentFile=-/etc/hold-arb/pushplus.env
+ExecStart=/opt/hold-arb/notifyd /etc/hold-arb/config.toml
+Restart=on-failure
+RestartSec=10
+Nice=15
+UMask=0007
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hold-arb
+InaccessiblePaths=-/etc/hold-arb/predict.local.json -/etc/hold-arb/poly.local.json -/etc/hold-arb/feed.env
+CPUWeight=10
+IOWeight=10
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

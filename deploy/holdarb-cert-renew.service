@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew monitor IP certificate
+[Service]
+Type=oneshot
+Nice=15
+CPUWeight=1
+IOWeight=1
+ExecStart=/opt/holdarb-certbot/bin/certbot renew --quiet --deploy-hook "systemctl reload holdarb-web"

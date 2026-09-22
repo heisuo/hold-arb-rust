@@ -1,0 +1,25 @@
+[Unit]
+Description=Rust readonly settlement and balance observer
+After=network-online.target
+
+[Service]
+Type=simple
+User=holdarb-feed
+Group=holdarb
+EnvironmentFile=/etc/hold-arb/feed.env
+ExecStart=/opt/hold-arb/recond /etc/hold-arb/config.toml
+Restart=on-failure
+RestartSec=5
+Nice=10
+UMask=0007
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hold-arb
+InaccessiblePaths=-/etc/hold-arb/predict.local.json -/etc/hold-arb/poly.local.json -/etc/hold-arb/pushplus.env
+CPUWeight=10
+IOWeight=10
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

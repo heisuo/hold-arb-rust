@@ -1,0 +1,27 @@
+[Unit]
+Description=Rust BTC5m public orderbook collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=holdarb-feed
+Group=holdarb
+EnvironmentFile=/etc/hold-arb/feed.env
+ExecStart=/opt/hold-arb/marketd /etc/hold-arb/config.toml
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+TimeoutStopSec=30
+UMask=0007
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hold-arb /dev/shm/hold-arb
+InaccessiblePaths=-/etc/hold-arb/predict.local.json -/etc/hold-arb/poly.local.json -/etc/hold-arb/pushplus.env
+CPUWeight=1000
+IOWeight=1000
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

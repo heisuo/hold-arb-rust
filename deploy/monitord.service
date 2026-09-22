@@ -1,0 +1,37 @@
+[Unit]
+Description=Read-only arbitrage web monitor
+After=network.target
+
+[Service]
+User=holdarb-monitor
+Group=holdarb
+ExecStart=/opt/hold-arb/monitord /var/lib/hold-arb /dev/shm/hold-arb 18790
+Restart=on-failure
+RestartSec=5
+Nice=15
+CPUWeight=1
+CPUQuota=20%
+IOWeight=1
+IOSchedulingClass=idle
+MemoryMax=192M
+TasksMax=16
+LimitNOFILE=256
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+CapabilityBoundingSet=
+ReadOnlyPaths=/var/lib/hold-arb /dev/shm/hold-arb
+InaccessiblePaths=/etc/hold-arb
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

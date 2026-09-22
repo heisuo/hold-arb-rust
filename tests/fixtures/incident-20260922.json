@@ -1,0 +1,358 @@
+[
+  {
+    "id": "entry",
+    "kind": "durable_intent",
+    "utc_ns": 1790009857653694454,
+    "body": {
+      "intent": {
+        "attempt": 0,
+        "config_version": 3,
+        "key": {
+          "direction": "predict_yes",
+          "tier": 3,
+          "window": 1790009700
+        },
+        "kind": "entry",
+        "legs": [
+          {
+            "cash_reserved": 3450000000,
+            "outcome": 0,
+            "price": 670000000,
+            "quantity": 5000000000,
+            "venue": "predict"
+          },
+          {
+            "cash_reserved": 900000000,
+            "outcome": 1,
+            "price": 110000000,
+            "quantity": 5000000000,
+            "venue": "poly"
+          }
+        ],
+        "policy": {
+          "bid_sum": "0.97",
+          "mode": "take_profit"
+        },
+        "signal_ns": 29640168521904,
+        "signal_utc_ns": 1790009857652406401
+      },
+      "orders": [
+        {
+          "venue": "predict",
+          "hash": "0x41c12411f145ca40d8cda0b5f592b9e75be2406c9253bf53a6282fb071afab02",
+          "signed_ns": 29640168816707,
+          "body": "",
+          "intent": {
+            "attempt": 0,
+            "config_version": 3,
+            "key": {
+              "direction": "predict_yes",
+              "tier": 3,
+              "window": 1790009700
+            },
+            "kind": "entry",
+            "legs": [
+              {
+                "cash_reserved": 3450000000,
+                "outcome": 0,
+                "price": 670000000,
+                "quantity": 5000000000,
+                "venue": "predict"
+              },
+              {
+                "cash_reserved": 900000000,
+                "outcome": 1,
+                "price": 110000000,
+                "quantity": 5000000000,
+                "venue": "poly"
+              }
+            ],
+            "policy": {
+              "bid_sum": "0.97",
+              "mode": "take_profit"
+            },
+            "signal_ns": 29640168521904,
+            "signal_utc_ns": 1790009857652406401
+          },
+          "leg": {
+            "cash_reserved": 3450000000,
+            "outcome": 0,
+            "price": 670000000,
+            "quantity": 5000000000,
+            "venue": "predict"
+          },
+          "deadline_ns": 0,
+          "deadline_utc_ns": 0
+        },
+        {
+          "venue": "poly",
+          "hash": "0xb581ece492ea9fdd16bebab7e3e6b581b5e45ee132534ff151d8e0d4e4e71d9f",
+          "signed_ns": 29640168974448,
+          "body": "",
+          "intent": {
+            "attempt": 0,
+            "config_version": 3,
+            "key": {
+              "direction": "predict_yes",
+              "tier": 3,
+              "window": 1790009700
+            },
+            "kind": "entry",
+            "legs": [
+              {
+                "cash_reserved": 3450000000,
+                "outcome": 0,
+                "price": 670000000,
+                "quantity": 5000000000,
+                "venue": "predict"
+              },
+              {
+                "cash_reserved": 900000000,
+                "outcome": 1,
+                "price": 110000000,
+                "quantity": 5000000000,
+                "venue": "poly"
+              }
+            ],
+            "policy": {
+              "bid_sum": "0.97",
+              "mode": "take_profit"
+            },
+            "signal_ns": 29640168521904,
+            "signal_utc_ns": 1790009857652406401
+          },
+          "leg": {
+            "cash_reserved": 900000000,
+            "outcome": 1,
+            "price": 110000000,
+            "quantity": 5000000000,
+            "venue": "poly"
+          },
+          "deadline_ns": 0,
+          "deadline_utc_ns": 0
+        }
+      ]
+    }
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790009857716614309,
+    "body": {
+      "Status": {
+        "filled": 0,
+        "hash": "0xb581ece492ea9fdd16bebab7e3e6b581b5e45ee132534ff151d8e0d4e4e71d9f",
+        "status": "Rejected"
+      }
+    },
+    "id": "1790009857716614309"
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790009858004634481,
+    "body": {
+      "Status": {
+        "filled": null,
+        "hash": "0x41c12411f145ca40d8cda0b5f592b9e75be2406c9253bf53a6282fb071afab02",
+        "status": "Accepted"
+      }
+    },
+    "id": "1790009858004634481"
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790009859228280972,
+    "body": {
+      "Status": {
+        "filled": 0,
+        "hash": "0x41c12411f145ca40d8cda0b5f592b9e75be2406c9253bf53a6282fb071afab02",
+        "status": "Accepted"
+      }
+    },
+    "id": "1790009859228280972"
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790009861333396599,
+    "body": {
+      "Status": {
+        "filled": 5000000000,
+        "hash": "0x41c12411f145ca40d8cda0b5f592b9e75be2406c9253bf53a6282fb071afab02",
+        "status": "Filled"
+      }
+    },
+    "id": "1790009861333396599"
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790009862427536313,
+    "body": {
+      "Fill": {
+        "anchor": {
+          "block": 123217091,
+          "block_hash": "0xd48a98354f40184d2cdeff9e59ebe549094d4530bdd7ec8bd41ecf2fb14104fb",
+          "transaction": "0xcd1d70aa82787b4a165ddb09392cf744ec70e0ee54558c7ca52e39c9debafd0f",
+          "venue": "predict"
+        },
+        "cash_credit": 0,
+        "cash_debit": 3350000000,
+        "confirmed": true,
+        "exact": {
+          "cash_credit": "0",
+          "cash_debit": "3350000000000000000",
+          "fee_cash": "0",
+          "fee_shares": "44328358208955223",
+          "gross": "5000000000000000000"
+        },
+        "fee_cash": 0,
+        "fee_shares": 44328359,
+        "gross": 5000000000,
+        "log_index": 0,
+        "observed_ns": 1790009862127167543,
+        "order_hash": "0x41c12411f145ca40d8cda0b5f592b9e75be2406c9253bf53a6282fb071afab02",
+        "trade_id": "01a0c4e6-d7cc-7171-83c7-143febe9b6fe"
+      }
+    },
+    "id": "1790009862427536313"
+  },
+  {
+    "id": "emergency",
+    "kind": "durable_intent",
+    "utc_ns": 1790009862431542697,
+    "body": {
+      "intent": {
+        "attempt": 1,
+        "config_version": 3,
+        "key": {
+          "direction": "predict_yes",
+          "tier": 3,
+          "window": 1790009700
+        },
+        "kind": "emergency",
+        "legs": [
+          {
+            "cash_reserved": 0,
+            "outcome": 0,
+            "price": 580000000,
+            "quantity": 4950000000,
+            "venue": "predict"
+          },
+          null
+        ],
+        "policy": {
+          "bid_sum": "0.97",
+          "mode": "take_profit"
+        },
+        "signal_ns": 29644946717999,
+        "signal_utc_ns": 1790009862430602612
+      },
+      "orders": [
+        {
+          "venue": "predict",
+          "hash": "0x3f47718fb2711ecacc36afdf3666d645ebffc93e31e95008885f64c0a224b8dc",
+          "signed_ns": 29644946847018,
+          "body": "",
+          "intent": {
+            "attempt": 1,
+            "config_version": 3,
+            "key": {
+              "direction": "predict_yes",
+              "tier": 3,
+              "window": 1790009700
+            },
+            "kind": "emergency",
+            "legs": [
+              {
+                "cash_reserved": 0,
+                "outcome": 0,
+                "price": 580000000,
+                "quantity": 4950000000,
+                "venue": "predict"
+              },
+              null
+            ],
+            "policy": {
+              "bid_sum": "0.97",
+              "mode": "take_profit"
+            },
+            "signal_ns": 29644946717999,
+            "signal_utc_ns": 1790009862430602612
+          },
+          "leg": {
+            "cash_reserved": 0,
+            "outcome": 0,
+            "price": 580000000,
+            "quantity": 4950000000,
+            "venue": "predict"
+          },
+          "deadline_ns": 0,
+          "deadline_utc_ns": 0
+        },
+        null
+      ]
+    }
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790009862767751122,
+    "body": {
+      "Status": {
+        "filled": null,
+        "hash": "0x3f47718fb2711ecacc36afdf3666d645ebffc93e31e95008885f64c0a224b8dc",
+        "status": "Accepted"
+      }
+    },
+    "id": "1790009862767751122"
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790009863428320672,
+    "body": {
+      "Status": {
+        "filled": 0,
+        "hash": "0x3f47718fb2711ecacc36afdf3666d645ebffc93e31e95008885f64c0a224b8dc",
+        "status": "Accepted"
+      }
+    },
+    "id": "1790009863428320672"
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790009863428378030,
+    "body": {
+      "Status": {
+        "filled": 0,
+        "hash": "0x3f47718fb2711ecacc36afdf3666d645ebffc93e31e95008885f64c0a224b8dc",
+        "status": "Rejected"
+      }
+    },
+    "id": "1790009863428378030"
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790009864211496384,
+    "body": {
+      "Status": {
+        "filled": 0,
+        "hash": "0x3f47718fb2711ecacc36afdf3666d645ebffc93e31e95008885f64c0a224b8dc",
+        "status": "Cancelled"
+      }
+    },
+    "id": "1790009864211496384"
+  },
+  {
+    "kind": "verified_fact",
+    "utc_ns": 1790010100548494645,
+    "body": {
+      "Resolution": {
+        "key": {
+          "direction": "predict_yes",
+          "tier": 3,
+          "window": 1790009700
+        },
+        "payout": 0,
+        "venue": "predict"
+      }
+    },
+    "id": "1790010100548494645"
+  }
+]

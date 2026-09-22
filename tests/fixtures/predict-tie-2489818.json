@@ -1,0 +1,37 @@
+{
+  "source": "Predict GET /v1/markets/2489818, captured 2026-09-22; public fields only",
+  "market": {
+    "id": 2489818,
+    "status": "RESOLVED",
+    "variantData": {
+      "endPrice": 86434.005,
+      "priceFeedId": "0x0003ef42b4d20a19409a187c39670a6f5be7ce17fc78c290d25eb45bbf769d37",
+      "priceFeedProvider": "CHAINLINK",
+      "priceFeedSymbol": "BTCUSDT",
+      "startPrice": 86434.005,
+      "type": "CRYPTO_UP_DOWN"
+    },
+    "outcomes": [
+      {
+        "bestAsk": null,
+        "bestBid": null,
+        "indexSet": 1,
+        "name": "Up",
+        "onChainId": "37734301863315043228661161158032225142972226746634929406401353174387148246973",
+        "status": "WON",
+        "team": null,
+        "variantData": null
+      },
+      {
+        "bestAsk": null,
+        "bestBid": null,
+        "indexSet": 2,
+        "name": "Down",
+        "onChainId": "48135432226495100090596003563670836269341602698805520364304744393797775225049",
+        "status": "WON",
+        "team": null,
+        "variantData": null
+      }
+    ]
+  }
+}

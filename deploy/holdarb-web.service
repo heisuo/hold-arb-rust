@@ -1,0 +1,29 @@
+[Unit]
+Description=HTTPS and authentication for arbitrage monitor
+After=network.target monitord.service
+
+[Service]
+Type=forking
+PIDFile=/run/holdarb-web/nginx.pid
+ExecStartPre=/usr/sbin/nginx -t -c /etc/holdarb-web/nginx.conf
+ExecStart=/usr/sbin/nginx -c /etc/holdarb-web/nginx.conf
+ExecReload=/bin/kill -HUP $MAINPID
+ExecStop=/bin/kill -QUIT $MAINPID
+Restart=on-failure
+RuntimeDirectory=holdarb-web
+LogsDirectory=holdarb-web
+Nice=15
+CPUWeight=1
+CPUQuota=20%
+IOWeight=1
+MemoryMax=128M
+TasksMax=16
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/run/holdarb-web /var/log/holdarb-web /var/lib/nginx
+InaccessiblePaths=/etc/hold-arb /var/lib/hold-arb /dev/shm/hold-arb
+
+[Install]
+WantedBy=multi-user.target
